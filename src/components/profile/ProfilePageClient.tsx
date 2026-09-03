@@ -3,7 +3,7 @@
 import { LinkedAccountCard } from "@/components/profile/LinkedAccountCard";
 import { LinkedInviteRow } from "@/components/profile/LinkedInviteRow";
 import { ProfileEditCard } from "@/components/profile/ProfileEditCard";
-import { SpinnerIcon } from "@/components/ui/Icons";
+import { BoltIcon, CheckIcon, SpinnerIcon } from "@/components/ui/Icons";
 import { hasNickname } from "@/lib/auth";
 import {
   fetchProfile,
@@ -15,12 +15,121 @@ import {
   clampSessionExpPerHour,
   MAX_SESSION_EXP_PER_HOUR,
   MIN_SESSION_EXP_PER_HOUR,
-  NORMAL_EXP_PER_HOUR,
+  SOLO_DEFAULT_SESSION_EXP_PER_HOUR,
 } from "@/lib/scoring";
 import { invalidateSoftDashboard, markSoftDashboardStale } from "@/lib/soft-nav";
-import type { ProfileApiResponse } from "@/types";
+import type { Profile, ProfileApiResponse } from "@/types";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
+
+function soloRateFromProfile(profile: Profile | undefined | null): number {
+  if (!profile) return SOLO_DEFAULT_SESSION_EXP_PER_HOUR;
+  if (profile.session_exp_per_hour == null) {
+    return SOLO_DEFAULT_SESSION_EXP_PER_HOUR;
+  }
+  return clampSessionExpPerHour(Number(profile.session_exp_per_hour));
+}
+
+/** SteppedRewardSlider-style track for solo session EXP/hour (0–10, step 0.1). */
+function SessionExpRateSlider({
+  value,
+  onChange,
+}: {
+  value: number;
+  onChange: (next: number) => void;
+}) {
+  const [pressing, setPressing] = useState(false);
+  const min = MIN_SESSION_EXP_PER_HOUR;
+  const max = MAX_SESSION_EXP_PER_HOUR;
+  const progress = max === min ? 0 : (value - min) / (max - min);
+  const accent = "#c8922a";
+  const accentDeep = "#ecc788";
+  const trackBg = "rgba(200,146,42,0.22)";
+  const stops: number[] = [];
+  for (let v = min; v <= max; v += 1) stops.push(v);
+
+  useEffect(() => {
+    if (!pressing) return;
+    const end = () => setPressing(false);
+    window.addEventListener("pointerup", end);
+    window.addEventListener("pointercancel", end);
+    return () => {
+      window.removeEventListener("pointerup", end);
+      window.removeEventListener("pointercancel", end);
+    };
+  }, [pressing]);
+
+  return (
+    <div className="relative min-w-0 flex-1 px-2 py-5">
+      <div className="relative flex h-3 w-full min-w-0 items-center justify-between">
+        <div
+          className="pointer-events-none absolute left-0 right-0 top-1/2 h-1 -translate-y-1/2 rounded-full"
+          style={{ backgroundColor: trackBg }}
+        />
+        <div
+          className="pointer-events-none absolute left-0 top-1/2 h-1 -translate-y-1/2 rounded-full transition-[width] duration-150 ease-out"
+          style={{
+            width: `calc(${progress} * (100% - 0.625rem) + 0.3125rem)`,
+            backgroundColor: accent,
+          }}
+        />
+
+        {stops.map((stop) => {
+          const reached = stop <= value + 0.001;
+          const current = Math.abs(stop - value) < 0.05;
+          return (
+            <button
+              key={stop}
+              type="button"
+              aria-label={`EXP per hour ${stop}`}
+              aria-pressed={current}
+              className="relative z-10 size-2.5 shrink-0 rounded-full transition-transform duration-150"
+              style={{
+                backgroundColor: reached ? accentDeep : trackBg,
+                transform: current ? "scale(1.2)" : undefined,
+              }}
+              onPointerDown={() => setPressing(true)}
+              onClick={() => onChange(clampSessionExpPerHour(stop))}
+            />
+          );
+        })}
+
+        <div
+          className="pointer-events-none absolute top-1/2 z-30 transition-transform duration-150 ease-out"
+          style={{
+            left: `calc(${progress} * (100% - 0.625rem) + 0.3125rem)`,
+            transform: `translate(-50%, ${pressing ? "calc(-50% - 40px)" : "-50%"})`,
+          }}
+        >
+          <span
+            className="flex h-7 min-w-7 items-center justify-center gap-1 whitespace-nowrap rounded-full px-2.5 text-[12px] font-semibold leading-none text-white shadow-[0px_2px_8px_0px_rgba(0,0,0,0.2)]"
+            style={{
+              backgroundImage:
+                "linear-gradient(151deg, rgb(252, 221, 166) 0%, rgb(200, 146, 42) 100%)",
+            }}
+          >
+            <BoltIcon size={13} className="text-white" />
+            {value}
+          </span>
+        </div>
+      </div>
+
+      <input
+        type="range"
+        min={min}
+        max={max}
+        step={0.1}
+        value={value}
+        aria-label="Session EXP per hour"
+        className="absolute inset-0 z-20 h-full w-full cursor-pointer opacity-0"
+        onPointerDown={() => setPressing(true)}
+        onChange={(e) =>
+          onChange(clampSessionExpPerHour(Number(e.target.value)))
+        }
+      />
+    </div>
+  );
+}
 
 export function ProfilePageClient() {
   const router = useRouter();
@@ -34,11 +143,7 @@ export function ProfilePageClient() {
   const [error, setError] = useState<string | null>(null);
   const [goingBack, setGoingBack] = useState(false);
   const [expRateDraft, setExpRateDraft] = useState(
-    String(
-      clampSessionExpPerHour(
-        Number(cached?.profile.session_exp_per_hour ?? NORMAL_EXP_PER_HOUR),
-      ),
-    ),
+    soloRateFromProfile(cached?.profile),
   );
   const [savingRate, setSavingRate] = useState(false);
   const [copiedCode, setCopiedCode] = useState(false);
@@ -47,13 +152,7 @@ export function ProfilePageClient() {
     setCachedProfile(json);
     setData(json);
     setNickname(json.profile.nickname ?? "");
-    setExpRateDraft(
-      String(
-        clampSessionExpPerHour(
-          Number(json.profile.session_exp_per_hour ?? NORMAL_EXP_PER_HOUR),
-        ),
-      ),
-    );
+    setExpRateDraft(soloRateFromProfile(json.profile));
   }, []);
 
   const loadProfile = useCallback(
@@ -118,7 +217,7 @@ export function ProfilePageClient() {
 
   async function saveExpRate() {
     if (!data || !isSoloProfile(data.profile)) return;
-    const next = clampSessionExpPerHour(Number(expRateDraft));
+    const next = clampSessionExpPerHour(expRateDraft);
     setSavingRate(true);
     setError(null);
     try {
@@ -327,30 +426,29 @@ export function ProfilePageClient() {
               <h2 className="text-sm font-semibold uppercase tracking-[1.2px] text-[rgba(28,22,16,0.55)]">
                 Session EXP rate
               </h2>
-              <div className="rounded-2xl bg-surface px-4 py-4">
-                <p className="mb-3 text-center text-xs text-[rgba(28,22,16,0.55)]">
-                  EXP earned per hour of study ({MIN_SESSION_EXP_PER_HOUR}–
-                  {MAX_SESSION_EXP_PER_HOUR}, one decimal). Default{" "}
-                  {NORMAL_EXP_PER_HOUR}.
-                </p>
+              <div className="rounded-2xl bg-surface px-3 py-3">
                 <div className="flex items-center gap-2">
-                  <input
-                    type="number"
-                    inputMode="decimal"
-                    min={MIN_SESSION_EXP_PER_HOUR}
-                    max={MAX_SESSION_EXP_PER_HOUR}
-                    step={0.1}
+                  <SessionExpRateSlider
                     value={expRateDraft}
-                    onChange={(e) => setExpRateDraft(e.target.value)}
-                    className="h-11 min-w-0 flex-1 rounded-2xl border border-[rgba(200,146,42,0.2)] bg-[rgba(255,250,242,0.9)] px-4 text-center text-base font-semibold text-ink outline-none focus:border-gold/50"
+                    onChange={setExpRateDraft}
                   />
                   <button
                     type="button"
                     disabled={savingRate}
                     onClick={() => void saveExpRate()}
-                    className="h-11 shrink-0 rounded-2xl bg-gold px-4 text-sm font-semibold text-white transition enabled:active:brightness-95 disabled:opacity-60"
+                    aria-label="Save session EXP rate"
+                    className="inline-flex size-10 shrink-0 items-center justify-center rounded-full transition enabled:active:brightness-95 disabled:opacity-60"
+                    style={{
+                      backgroundImage:
+                        "linear-gradient(151deg, rgb(252, 221, 166) 0%, rgb(200, 146, 42) 100%)",
+                      boxShadow: "0px 2px 8px 0px rgba(200, 146, 42, 0.35)",
+                    }}
                   >
-                    {savingRate ? "Saving…" : "Save"}
+                    {savingRate ? (
+                      <SpinnerIcon size={16} className="text-[#fffaf2]" />
+                    ) : (
+                      <CheckIcon size={18} className="text-[#fffaf2]" />
+                    )}
                   </button>
                 </div>
               </div>

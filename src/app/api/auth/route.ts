@@ -174,7 +174,7 @@ export async function POST(request: Request) {
         is_solo: true,
         linked_parents: [],
         linked_children: [],
-        session_exp_per_hour: 0.5,
+        session_exp_per_hour: 0,
       });
 
       if (profileError) {

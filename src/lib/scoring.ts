@@ -8,6 +8,9 @@ export const TUTORIAL_EXP_PER_HOUR = NORMAL_EXP_PER_HOUR * 3;
 export const MIN_SESSION_EXP_PER_HOUR = 0;
 export const MAX_SESSION_EXP_PER_HOUR = 10;
 
+/** New Solo Challenge accounts start at 0 EXP/hour until the user sets a rate. */
+export const SOLO_DEFAULT_SESSION_EXP_PER_HOUR = 0;
+
 /** Creator rule: 20 EXP converts to 1 gem when the user taps Convert. */
 export const EXP_PER_GEM = 20;
 

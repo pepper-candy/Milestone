@@ -82,13 +82,14 @@ export function DashboardClient({
   const [tasks, setTasks] = useState(initialTasks);
   const [userTasks, setUserTasks] = useState(initialUserTasks);
   const [logs, setLogs] = useState(sessionLogs);
+  /** Distinct notes from newest session logs first — claim sheet shows max 10. */
   const recentSessionNotes = Array.from(
     new Set(
       logs
         .map((s) => s.session_note?.trim())
         .filter((n): n is string => Boolean(n)),
     ),
-  ).slice(0, 12);
+  ).slice(0, 10);
   const [liveSessionExp, setLiveSessionExp] = useState(sessionExp);
   /** false = progress open; true = progress tucked away. Parents start collapsed. */
   const [progressCollapsed, setProgressCollapsed] = useState(!profile.is_child);

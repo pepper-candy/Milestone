@@ -1225,11 +1225,14 @@ function ActionButton({
   doneLook,
   busy,
   onAction,
+  iconOnly = false,
 }: {
   action: TaskCardAction | null;
   doneLook: boolean;
   busy?: boolean;
   onAction?: (action: TaskCardAction) => void;
+  /** Solo complete: circle icon only (same gold gradient + check). */
+  iconOnly?: boolean;
 }) {
   const showDismiss = action === "dismiss";
   const label =
@@ -1259,6 +1262,7 @@ function ActionButton({
 
   const isUndo = showDismiss || action === "undo";
   const useSwipeGradient = !isUndo;
+  const circleOnly = iconOnly && action === "complete";
 
   return (
     <button
@@ -1270,11 +1274,15 @@ function ActionButton({
       }}
       aria-busy={busy || undefined}
       aria-label={ariaLabel}
-      className={`inline-flex h-8 items-center gap-1 rounded-full pl-2.5 pr-3 text-[11px] font-semibold tracking-wide text-[#fffaf2] transition disabled:cursor-default ${
-        isUndo
-          ? "bg-[#8a7a68]"
-          : "hover:brightness-95 active:brightness-90"
-      }`}
+      className={
+        circleOnly
+          ? "inline-flex size-8 items-center justify-center rounded-full transition disabled:cursor-default hover:brightness-95 active:brightness-90"
+          : `inline-flex h-8 items-center gap-1 rounded-full pl-2.5 pr-3 text-[11px] font-semibold tracking-wide text-[#fffaf2] transition disabled:cursor-default ${
+              isUndo
+                ? "bg-[#8a7a68]"
+                : "hover:brightness-95 active:brightness-90"
+            }`
+      }
       style={
         useSwipeGradient
           ? {
@@ -1292,7 +1300,7 @@ function ActionButton({
       ) : (
         <CheckIcon size={14} className="text-[#fffaf2]" />
       )}
-      {label}
+      {circleOnly ? null : label}
     </button>
   );
 }
@@ -2619,6 +2627,7 @@ export function TaskCard({
                     doneLook={doneLook}
                     busy={busy}
                     onAction={onAction}
+                    iconOnly={isSolo && action === "complete"}
                   />
                 ) : null}
               </div>

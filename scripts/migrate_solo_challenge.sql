@@ -14,7 +14,7 @@ COMMENT ON COLUMN public.profiles.is_solo IS
   'True when account is Solo Challenge (is_child + self-authoring; no family links).';
 
 COMMENT ON COLUMN public.profiles.session_exp_per_hour IS
-  'EXP credited per hour of study session for this profile (solo-editable; default 0.5).';
+  'EXP credited per hour of study session (solo-editable; new solo accounts set 0).';
 
 COMMENT ON COLUMN public.sessions.session_note IS
   'Optional short note claimed after a solo session ends.';

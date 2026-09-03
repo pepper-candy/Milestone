@@ -23,7 +23,7 @@ type SessionTimerProps = {
   onActiveChange: (next: ActiveSessionState | null) => void;
   /** Child subject id(s) for family-sync pings after session changes. */
   subjectIds?: string[];
-  /** Distinct prior session notes for solo datalist suggestions. */
+  /** Recent prior session notes for solo bubble shortcuts (newest-first, max 10). */
   recentSessionNotes?: string[];
 };
 
@@ -58,7 +58,10 @@ export function SessionTimer({
   /** Session sheet collapsed to slim bar (active sessions only). */
   const [sheetCollapsed, setSheetCollapsed] = useState(false);
   const [sessionNote, setSessionNote] = useState("");
-  const noteListId = "solo-session-note-suggestions";
+  const noteBubbles = recentSessionNotes
+    .map((n) => n.trim())
+    .filter(Boolean)
+    .slice(0, 10);
 
   const checkOpen = phase === "start-check" || phase === "end-check";
   const [dragDelta, setDragDelta] = useState(0);
@@ -499,7 +502,9 @@ export function SessionTimer({
 
   // -------- Session complete (claim in the same bottom sheet) --------
   if (completed || claimPending) {
-    const exp = completed ? Number(completed.exp_earned).toFixed(1) : "…";
+    const expValue = completed ? Number(completed.exp_earned) : NaN;
+    const exp = Number.isFinite(expValue) ? expValue.toFixed(1) : "…";
+    const showExpEarned = Number.isFinite(expValue) && expValue > 0;
     return (
       <div className={`${sheetShellClass} overflow-visible`}>
         {completed ? <PartyPopBurst /> : null}
@@ -518,26 +523,30 @@ export function SessionTimer({
               "linear-gradient(158deg, rgba(252, 221, 166, 0.5) 0%, rgba(223, 238, 243, 0.4) 100%)",
           }}
         >
-          <div className="flex items-center gap-2">
-            <p className="text-[11px] font-semibold uppercase tracking-[1.76px] text-[#8a7a68]">
-              You earned
-            </p>
-            {completed?.is_tutorial ? (
-              <span className="rounded-full bg-lavender/50 px-2 py-0.5 text-[9px] font-semibold uppercase tracking-wider">
-                ×3
-              </span>
-            ) : null}
-          </div>
-          <div className="flex items-end gap-2">
-            <span className="font-serif text-[48px] leading-none text-gold">
-              {exp}
-            </span>
-            <span className="mb-2 flex items-center gap-1 text-lg font-semibold text-gold">
-              <BoltIcon size={20} />
-              EXP
-            </span>
-          </div>
-          <div className="h-px w-8 bg-[rgba(200,146,42,0.25)]" />
+          {showExpEarned ? (
+            <>
+              <div className="flex items-center gap-2">
+                <p className="text-[11px] font-semibold uppercase tracking-[1.76px] text-[#8a7a68]">
+                  You earned
+                </p>
+                {completed?.is_tutorial ? (
+                  <span className="rounded-full bg-lavender/50 px-2 py-0.5 text-[9px] font-semibold uppercase tracking-wider">
+                    ×3
+                  </span>
+                ) : null}
+              </div>
+              <div className="flex items-end gap-2">
+                <span className="font-serif text-[48px] leading-none text-gold">
+                  {exp}
+                </span>
+                <span className="mb-2 flex items-center gap-1 text-lg font-semibold text-gold">
+                  <BoltIcon size={20} />
+                  EXP
+                </span>
+              </div>
+              <div className="h-px w-8 bg-[rgba(200,146,42,0.25)]" />
+            </>
+          ) : null}
           <p className="flex items-center justify-center font-serif text-[36px] leading-none tracking-[2.16px] text-ink">
             <DurationClock
               totalSeconds={completed?.duration_seconds ?? elapsed}
@@ -549,29 +558,40 @@ export function SessionTimer({
           <>
             {isSolo ? (
               <div className="mb-3">
-                <label
-                  htmlFor="solo-session-note"
-                  className="mb-1.5 block text-center text-[11px] font-semibold uppercase tracking-[1.2px] text-[#8a7a68]"
-                >
-                  Optional note
-                </label>
                 <input
                   id="solo-session-note"
-                  list={
-                    recentSessionNotes.length > 0 ? noteListId : undefined
-                  }
                   value={sessionNote}
                   maxLength={32}
                   onChange={(e) => setSessionNote(e.target.value.slice(0, 32))}
                   placeholder="What did you work on?"
+                  aria-label="Session note"
                   className="h-11 w-full rounded-2xl border border-[rgba(200,146,42,0.2)] bg-surface px-4 text-center text-sm text-ink outline-none placeholder:text-[rgba(138,122,104,0.45)] focus:border-gold/50"
                 />
-                {recentSessionNotes.length > 0 ? (
-                  <datalist id={noteListId}>
-                    {recentSessionNotes.map((note) => (
-                      <option key={note} value={note} />
-                    ))}
-                  </datalist>
+                {noteBubbles.length > 0 ? (
+                  <div
+                    className="mt-2.5 -mx-1 flex gap-2 overflow-x-auto px-1 pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+                    role="list"
+                    aria-label="Recent session notes"
+                  >
+                    {noteBubbles.map((note) => {
+                      const selected = sessionNote.trim() === note;
+                      return (
+                        <button
+                          key={note}
+                          type="button"
+                          role="listitem"
+                          onClick={() => setSessionNote(note.slice(0, 32))}
+                          className={`shrink-0 rounded-full border px-3 py-1.5 text-xs font-medium transition active:scale-[0.97] ${
+                            selected
+                              ? "border-gold/55 bg-[rgba(252,221,166,0.55)] text-ink"
+                              : "border-[rgba(200,146,42,0.22)] bg-[rgba(255,250,242,0.95)] text-[rgba(28,22,16,0.72)]"
+                          }`}
+                        >
+                          {note}
+                        </button>
+                      );
+                    })}
+                  </div>
                 ) : null}
               </div>
             ) : null}
