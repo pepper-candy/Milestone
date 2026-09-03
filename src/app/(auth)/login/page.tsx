@@ -8,32 +8,38 @@ import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 
+type SignupMode = "none" | "mentor" | "solo";
+
 export default function LoginPage() {
   const router = useRouter();
   const [code, setCode] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [welcome, setWelcome] = useState(false);
-  const [createMentor, setCreateMentor] = useState(false);
+  const [signupMode, setSignupMode] = useState<SignupMode>("none");
   const [suggesting, setSuggesting] = useState(false);
-  const [mentorOfferUsed, setMentorOfferUsed] = useState(false);
+  const [offerUsed, setOfferUsed] = useState(false);
 
-  async function handleStartAsMentor() {
-    if (mentorOfferUsed || suggesting || loading) return;
+  async function suggestSignupCode(mode: "mentor" | "solo") {
+    if (offerUsed || suggesting || loading) return;
     setSuggesting(true);
     setError(null);
+    const failLabel =
+      mode === "mentor"
+        ? "Could not suggest a mentor code"
+        : "Could not suggest a solo code";
     try {
       const res = await fetch("/api/auth/mentor-suggest");
       const data = (await res.json()) as { code?: string; error?: string };
       if (!res.ok || !data.code) {
-        setError(data.error || "Could not suggest a mentor code");
+        setError(data.error || failLabel);
         return;
       }
       setCode(data.code);
-      setCreateMentor(true);
-      setMentorOfferUsed(true);
+      setSignupMode(mode);
+      setOfferUsed(true);
     } catch {
-      setError("Could not suggest a mentor code");
+      setError(failLabel);
     } finally {
       setSuggesting(false);
     }
@@ -55,13 +61,15 @@ export default function LoginPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           code: trimmed,
-          createMentor: createMentor || undefined,
+          createMentor: signupMode === "mentor" || undefined,
+          createSolo: signupMode === "solo" || undefined,
         }),
       });
       const data = (await res.json()) as {
         error?: string;
         needsSetup?: boolean;
         needsFirstChild?: boolean;
+        isSolo?: boolean;
         nickname?: string | null;
       };
 
@@ -90,6 +98,11 @@ export default function LoginPage() {
       setLoading(false);
     }
   }
+
+  const signupLabel =
+    signupMode === "mentor" || signupMode === "solo"
+      ? "Swipe to Signup"
+      : "Swipe to Enter";
 
   return (
     <main className="relative flex min-h-dvh items-center justify-center overflow-hidden bg-warm-bg px-4 py-10">
@@ -124,7 +137,7 @@ export default function LoginPage() {
             value={code}
             onChange={(e) => {
               setCode(e.target.value.toUpperCase());
-              setCreateMentor(false);
+              setSignupMode("none");
               setError(null);
             }}
             placeholder="— — — — —"
@@ -139,27 +152,44 @@ export default function LoginPage() {
           </div>
 
           <SwipeToEnter
-            label={createMentor ? "Swipe to Signup" : "Swipe to Enter"}
+            label={signupLabel}
             successLabel={welcome ? "Welcome!" : undefined}
             disabled={loading || suggesting}
             loading={loading}
             onComplete={handleLogin}
           />
 
-          <button
-            type="button"
-            disabled={loading || suggesting || mentorOfferUsed}
-            onClick={() => void handleStartAsMentor()}
-            aria-hidden={mentorOfferUsed || undefined}
-            tabIndex={mentorOfferUsed ? -1 : undefined}
-            className={`-mt-1 text-center text-xs font-medium tracking-[0.3px] text-[rgba(28,22,16,0.55)] underline underline-offset-2 transition-opacity duration-300 ${
-              mentorOfferUsed
+          <div
+            className={`-mt-1 flex flex-col gap-1.5 transition-opacity duration-300 ${
+              offerUsed
                 ? "pointer-events-none opacity-0"
-                : "opacity-100 disabled:opacity-50"
+                : "opacity-100"
             }`}
+            aria-hidden={offerUsed || undefined}
           >
-            {suggesting ? "Finding a code…" : "Start as a Mentor"}
-          </button>
+            <button
+              type="button"
+              disabled={loading || suggesting || offerUsed}
+              onClick={() => void suggestSignupCode("mentor")}
+              tabIndex={offerUsed ? -1 : undefined}
+              className="text-center text-xs font-medium tracking-[0.3px] text-[rgba(28,22,16,0.55)] underline underline-offset-2 disabled:opacity-50"
+            >
+              {suggesting && signupMode !== "solo"
+                ? "Finding a code…"
+                : "Start as a Mentor"}
+            </button>
+            <button
+              type="button"
+              disabled={loading || suggesting || offerUsed}
+              onClick={() => void suggestSignupCode("solo")}
+              tabIndex={offerUsed ? -1 : undefined}
+              className="text-center text-xs font-medium tracking-[0.3px] text-[rgba(28,22,16,0.55)] underline underline-offset-2 disabled:opacity-50"
+            >
+              {suggesting && signupMode === "solo"
+                ? "Finding a code…"
+                : "Start a Solo Challenge"}
+            </button>
+          </div>
         </div>
       </div>
     </main>

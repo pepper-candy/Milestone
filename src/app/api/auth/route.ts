@@ -13,6 +13,7 @@ export async function POST(request: Request) {
     const body = (await request.json()) as {
       code?: string;
       createMentor?: boolean;
+      createSolo?: boolean;
     };
     const code = normalizeInviteCodeInput(
       normalizeInvitationCode(body.code ?? ""),
@@ -27,6 +28,13 @@ export async function POST(request: Request) {
     if (!isInviteCodeFormatValid(code)) {
       return NextResponse.json(
         { error: "Use 5 letters or numbers" },
+        { status: 400 },
+      );
+    }
+
+    if (body.createMentor === true && body.createSolo === true) {
+      return NextResponse.json(
+        { error: "Choose mentor or solo signup, not both." },
         { status: 400 },
       );
     }
@@ -62,6 +70,7 @@ export async function POST(request: Request) {
           user_metadata: {
             invitation_code: code,
             is_child: false,
+            is_solo: false,
             linked_parents: [],
             linked_children: [],
             nickname: "",
@@ -88,6 +97,7 @@ export async function POST(request: Request) {
         nickname: null,
         avatar_url: null,
         is_child: false,
+        is_solo: false,
         linked_parents: [],
         linked_children: [],
       });
@@ -96,6 +106,86 @@ export async function POST(request: Request) {
         await admin.auth.admin.deleteUser(created.user.id);
         return NextResponse.json(
           { error: profileError.message },
+          { status: 500 },
+        );
+      }
+    }
+
+    // Solo Challenge: single child+solo account, no first mentee / family links.
+    if (body.createSolo === true) {
+      const available = await isInviteCodeAvailable(supabase, code);
+      if (!available) {
+        return NextResponse.json(
+          {
+            error:
+              "This code is already used. Try Start a Solo Challenge again.",
+          },
+          { status: 409 },
+        );
+      }
+
+      let admin;
+      try {
+        admin = createAdminClient();
+      } catch (err) {
+        const message =
+          err instanceof Error ? err.message : "Solo signup unavailable";
+        return NextResponse.json({ error: message }, { status: 503 });
+      }
+
+      const { data: created, error: createError } =
+        await admin.auth.admin.createUser({
+          email,
+          password,
+          email_confirm: true,
+          user_metadata: {
+            invitation_code: code,
+            is_child: true,
+            is_solo: true,
+            linked_parents: [],
+            linked_children: [],
+            nickname: "",
+          },
+        });
+
+      if (createError || !created.user) {
+        const msg = createError?.message?.toLowerCase() ?? "";
+        if (msg.includes("already") || msg.includes("registered")) {
+          return NextResponse.json(
+            {
+              error:
+                "This code is already used. Try Start a Solo Challenge again.",
+            },
+            { status: 409 },
+          );
+        }
+        return NextResponse.json(
+          { error: createError?.message || "Could not create solo account" },
+          { status: 500 },
+        );
+      }
+
+      const { error: profileError } = await admin.from("profiles").insert({
+        id: created.user.id,
+        invitation_code: code,
+        nickname: null,
+        avatar_url: null,
+        is_child: true,
+        is_solo: true,
+        linked_parents: [],
+        linked_children: [],
+        session_exp_per_hour: 0.5,
+      });
+
+      if (profileError) {
+        await admin.auth.admin.deleteUser(created.user.id);
+        const hint = /is_solo|session_exp_per_hour|column/i.test(
+          profileError.message,
+        )
+          ? " Run scripts/migrate_solo_challenge.sql in the Supabase SQL Editor."
+          : "";
+        return NextResponse.json(
+          { error: `${profileError.message}${hint}` },
           { status: 500 },
         );
       }
@@ -143,23 +233,31 @@ export async function POST(request: Request) {
         nickname: hasNickname(nickname) ? nickname : null,
         avatar_url: null,
         is_child: meta.is_child ?? true,
+        is_solo: meta.is_solo ?? false,
         linked_parents: meta.linked_parents ?? [],
         linked_children: meta.linked_children ?? [],
       });
     }
 
-    const isChild = (existing?.is_child as boolean | undefined) ?? (meta.is_child as boolean | undefined) ?? true;
-    const linkedChildren =
-      ((existing?.linked_children as string[] | null | undefined) ??
-        (meta.linked_children as string[] | undefined) ??
-        []).filter(Boolean);
+    const isChild =
+      (existing?.is_child as boolean | undefined) ??
+      (meta.is_child as boolean | undefined) ??
+      true;
+    const isSolo =
+      Boolean(existing?.is_solo ?? meta.is_solo ?? false) && isChild;
+    const linkedChildren = (
+      (existing?.linked_children as string[] | null | undefined) ??
+      (meta.linked_children as string[] | undefined) ??
+      []
+    ).filter(Boolean);
 
     return NextResponse.json({
       ok: true,
       nickname: hasNickname(nickname) ? nickname : null,
       needsSetup: !hasNickname(nickname),
       isChild,
-      needsFirstChild: !isChild && linkedChildren.length === 0,
+      isSolo,
+      needsFirstChild: !isChild && !isSolo && linkedChildren.length === 0,
     });
   } catch {
     return NextResponse.json({ error: "Login failed" }, { status: 500 });

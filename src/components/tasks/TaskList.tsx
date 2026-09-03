@@ -30,6 +30,8 @@ type TaskListProps = {
   tasks: Task[];
   userTasks: UserTask[];
   isChild: boolean;
+  /** Solo Challenge — author + one-press claim. */
+  isSolo?: boolean;
   /** Mentee user id when parent is viewing a linked child. */
   subjectUserId?: string | null;
   /** Selected mentee nickname (parent view). */
@@ -523,12 +525,14 @@ export function TaskList({
   tasks: rawTasks,
   userTasks,
   isChild,
+  isSolo = false,
   subjectUserId,
   subjectNickname,
   subjectInviteCode,
   sessionLogs = [],
   onChanged,
 }: TaskListProps) {
+  const canAuthor = !isChild || isSolo;
   const [busyId, setBusyId] = useState<string | null>(null);
   const [importError, setImportError] = useState<string | null>(null);
   const [addComposerActive, setAddComposerActive] = useState(false);
@@ -803,8 +807,8 @@ export function TaskList({
         alert(data.error || "Action failed");
         return;
       }
-      // CLAIM moves to Finished + celebration (PASS only verifies).
-      if (action === "claim") {
+      // CLAIM moves to Finished + celebration. Solo complete is already claimed.
+      if (action === "claim" || (action === "complete" && isSolo)) {
         startCelebration(task.id);
       }
       await onChanged?.();
@@ -882,7 +886,7 @@ export function TaskList({
   }
 
   const hasActiveAssignments = userTasks.some((ut) => ut.status !== "removed");
-  const showImport = !isChild && !hasActiveAssignments;
+  const showImport = canAuthor && !hasActiveAssignments;
 
   const importEmptyButton = showImport ? (
     <FadeInOnMount className="space-y-2">
@@ -936,7 +940,7 @@ export function TaskList({
 
   const menteeLabel =
     subjectNickname?.trim() || subjectInviteCode?.trim() || null;
-  const yourTasksTitle = !isChild && menteeLabel ? (
+  const yourTasksTitle = canAuthor && !isSolo && menteeLabel ? (
     <>
       <span className="font-extrabold text-ink">{menteeLabel}</span>
       <span className="font-semibold">{" Tasks"}</span>
@@ -945,7 +949,7 @@ export function TaskList({
     "Your Tasks"
   );
   const yourTasksTitleAria =
-    !isChild && menteeLabel ? `${menteeLabel} Tasks` : "Your Tasks";
+    canAuthor && !isSolo && menteeLabel ? `${menteeLabel} Tasks` : "Your Tasks";
 
   return (
     <div className="space-y-4">
@@ -986,6 +990,7 @@ export function TaskList({
                 task={task}
                 userTask={byTaskId.get(task.id)}
                 isChild={isChild}
+                isSolo={isSolo}
                 busy={busyId === task.id}
                 celebrate={celebrating}
                 removing={removing}
@@ -1009,12 +1014,12 @@ export function TaskList({
                 onRemoveDone={() => finishRemove(task.id)}
                 onAction={(action) => void handleAction(task, action)}
                 onUpdate={
-                  isChild
-                    ? undefined
-                    : (patch) => handleUpdate(task, patch)
+                  canAuthor
+                    ? (patch) => handleUpdate(task, patch)
+                    : undefined
                 }
                 onRemove={
-                  isChild ? undefined : () => handleRemove(task)
+                  canAuthor ? () => handleRemove(task) : undefined
                 }
               />
             </div>
@@ -1054,6 +1059,7 @@ export function TaskList({
                 task={task}
                 userTask={byTaskId.get(task.id)}
                 isChild={isChild}
+                isSolo={isSolo}
                 locked
                 lockHints={unmetPrereqHints(task, prereqStats, knownTaskNos)}
                 busy={busyId === task.id}
@@ -1068,12 +1074,12 @@ export function TaskList({
                 }
                 onRemoveDone={() => finishRemove(task.id)}
                 onUpdate={
-                  isChild
-                    ? undefined
-                    : (patch) => handleUpdate(task, patch)
+                  canAuthor
+                    ? (patch) => handleUpdate(task, patch)
+                    : undefined
                 }
                 onRemove={
-                  isChild ? undefined : () => handleRemove(task)
+                  canAuthor ? () => handleRemove(task) : undefined
                 }
               />
             </div>
@@ -1140,6 +1146,7 @@ export function TaskList({
                   completedAt={entry.session.ended_at}
                   logDurationSeconds={entry.session.duration_seconds}
                   logSignedBy={entry.session.conductor_nickname}
+                  logSessionNote={entry.session.session_note}
                   logLocationConsistent={entry.session.location_consistent}
                 />
               </div>
@@ -1158,11 +1165,12 @@ export function TaskList({
                 transition: `margin-bottom ${SESSION_TOGGLE_FADE_MS}ms ${SESSION_SLOT_EASE}`,
               }}
             >
-              {!isChild ? (
+              {canAuthor ? (
                 <TaskCard
                   task={entry.task}
                   userTask={entry.userTask}
-                  isChild={false}
+                  isChild={isChild}
+                  isSolo={isSolo}
                   busy={busyId === entry.task.id}
                   onAction={(action) => void handleAction(entry.task, action)}
                 />

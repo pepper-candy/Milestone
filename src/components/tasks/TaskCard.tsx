@@ -762,6 +762,8 @@ type TaskCardProps = {
   task?: Task;
   userTask?: UserTask;
   isChild?: boolean;
+  /** Solo Challenge: self-author + one-press complete→claimed. */
+  isSolo?: boolean;
   locked?: boolean;
   lockHints?: string[];
   variant?: "default" | "log";
@@ -773,6 +775,8 @@ type TaskCardProps = {
   logDurationSeconds?: number | null;
   /** Parent nickname shown after duration on press (tutorials). */
   logSignedBy?: string | null;
+  /** Solo session note (no "Signed by" prefix). */
+  logSessionNote?: string | null;
   /** Working-session location check for press-to-reveal subtitle. */
   logLocationConsistent?: boolean | null;
   onAction?: (action: TaskCardAction) => void;
@@ -820,7 +824,7 @@ function formatSessionClock(totalSeconds: number): string {
   return [h, m, sec].map((n) => String(n).padStart(2, "0")).join(":");
 }
 
-/** Compact log subtitle: date ↔ duration · Signed by / Location status.
+/** Compact log subtitle: date ↔ duration · Signed by / note / Location status.
  * Only animates when this card is toggled — not on remount (section open / session list). */
 function LogSubtitle({
   primary,
@@ -831,6 +835,7 @@ function LogSubtitle({
   alternate: {
     clock: string;
     signedBy: string | null;
+    sessionNote: string | null;
     locationConsistent: boolean | null;
   } | null;
   revealed: boolean;
@@ -872,6 +877,11 @@ function LogSubtitle({
               <span aria-hidden> · </span>
               Signed by{" "}
               <span className="font-bold text-ink">{alternate.signedBy}</span>
+            </>
+          ) : alternate.sessionNote ? (
+            <>
+              <span aria-hidden> · </span>
+              <span className="font-bold text-ink">{alternate.sessionNote}</span>
             </>
           ) : alternate.locationConsistent != null ? (
             <>
@@ -1291,6 +1301,7 @@ function resolveAction(
   locked: boolean,
   isChild: boolean,
   status: string | undefined,
+  isSolo = false,
 ): { action: TaskCardAction | null; doneLook: boolean } {
   const claimed = status === "claimed";
   const verified = status === "verified";
@@ -1301,7 +1312,11 @@ function resolveAction(
   let doneLook = claimed;
 
   if (!locked) {
-    if (isChild) {
+    if (isSolo) {
+      // One-press complete→claimed; no request/PASS/claim UI.
+      if (available) action = "complete";
+      else if (claimed || verified) action = "undo";
+    } else if (isChild) {
       if (requested) action = "dismiss";
       else if (available) action = "complete";
       else if (pending) action = "dismiss";
@@ -1663,6 +1678,7 @@ export function TaskCard({
   task,
   userTask,
   isChild = true,
+  isSolo = false,
   locked = false,
   lockHints,
   variant = "default",
@@ -1672,6 +1688,7 @@ export function TaskCard({
   completedAt,
   logDurationSeconds,
   logSignedBy,
+  logSessionNote,
   logLocationConsistent,
   onAction,
   onUpdate,
@@ -1895,6 +1912,7 @@ export function TaskCard({
         ? {
             clock: formatSessionClock(logDurationSeconds),
             signedBy: logSignedBy?.trim() || null,
+            sessionNote: logSessionNote?.trim() || null,
             locationConsistent:
               typeof logLocationConsistent === "boolean"
                 ? logLocationConsistent
@@ -2008,6 +2026,7 @@ export function TaskCard({
     locked,
     isChild,
     userTask?.status,
+    isSolo,
   );
   const status = userTask?.status;
   const claimed = status === "claimed";
@@ -2015,8 +2034,8 @@ export function TaskCard({
   const verified = status === "verified";
   const requested = status === "requested";
   const unmetHints = (lockHints ?? []).filter(Boolean);
-  const canParentEdit =
-    !isChild &&
+  const canAuthorEdit =
+    (!isChild || isSolo) &&
     !celebrate &&
     !removing &&
     (creating ||
@@ -2030,12 +2049,12 @@ export function TaskCard({
     locked && !editing
       ? null
       : requested
-        ? isChild
+        ? isChild && !isSolo
           ? "Waiting for mentor Accept"
           : "New Task Requested"
-        : pending && isChild
+        : pending && isChild && !isSolo
           ? "Pending Mentor Review"
-          : verified && isChild
+          : verified && isChild && !isSolo
             ? "Claim to Complete"
             : verified && !isChild
               ? "Marked as Passed"
@@ -2044,14 +2063,14 @@ export function TaskCard({
                   : task.description) || null;
   const showDeleteChrome = deleteRitual || deleteClosing;
   const showAction = !locked && !editing && !showDeleteChrome && Boolean(action || doneLook);
-  const parentLockedView = locked && !isChild;
+  const parentLockedView = locked && !isChild && !isSolo;
   const showRewards = !parentLockedView;
   const displayTitle =
     useExpandedCopy && detail && !editing
       ? detail.fullTitle
       : compactTitle;
   const railPad =
-    canParentEdit || editing ? PARENT_EDIT_RAIL_PR : ACTION_RAIL_PR;
+    canAuthorEdit || editing ? PARENT_EDIT_RAIL_PR : ACTION_RAIL_PR;
 
   function resetCatalogEditState() {
     setCatalogLookupLoading(false);
@@ -2375,7 +2394,7 @@ export function TaskCard({
             await onRemove?.();
           }}
         />
-        {canParentEdit && !(deleteRitual && !deleteClosing) ? (
+        {canAuthorEdit && !(deleteRitual && !deleteClosing) ? (
           <div className="absolute top-0 right-0 z-30 flex h-[82px] flex-col items-end justify-start gap-1.5 py-3 pr-3">
             <div className="flex items-center gap-1.5">
               {onUpdate ? (
@@ -2411,7 +2430,7 @@ export function TaskCard({
         >
           <TaskGlyph task={task} locked claimed={false} />
         </div>
-        <div className={`min-w-0 flex-1 p-3 ${canParentEdit ? railPad : ""}`}>
+        <div className={`min-w-0 flex-1 p-3 ${canAuthorEdit ? railPad : ""}`}>
           <p className="text-[11px] font-semibold uppercase tracking-[1.32px] text-[#8a7a68]">
             {task.task_no}
           </p>
@@ -2574,7 +2593,7 @@ export function TaskCard({
                 ) : null}
               </div>
               <div className="flex items-center gap-1.5">
-                {canParentEdit && onUpdate ? (
+                {canAuthorEdit && onUpdate ? (
                   <CircleIconButton
                     label="Edit task"
                     tone="purple"
@@ -2584,7 +2603,7 @@ export function TaskCard({
                     <PencilIcon size={14} />
                   </CircleIconButton>
                 ) : null}
-                {canParentEdit && onRemove && !creating ? (
+                {canAuthorEdit && onRemove && !creating ? (
                   <CircleIconButton
                     label="Remove task for mentee"
                     tone="red"

@@ -17,10 +17,14 @@ import { useEffect, useRef, useState, useTransition } from "react";
 
 type SessionTimerProps = {
   isChild: boolean;
+  /** Solo Challenge: no GPS / env check; not a tutorial; optional note on claim. */
+  isSolo?: boolean;
   active: ActiveSessionState | null;
   onActiveChange: (next: ActiveSessionState | null) => void;
   /** Child subject id(s) for family-sync pings after session changes. */
   subjectIds?: string[];
+  /** Distinct prior session notes for solo datalist suggestions. */
+  recentSessionNotes?: string[];
 };
 
 const DRAG_THRESHOLD = 40;
@@ -30,17 +34,21 @@ const sheetShellClass =
 
 export function SessionTimer({
   isChild,
+  isSolo = false,
   active,
   onActiveChange,
   subjectIds = [],
+  recentSessionNotes = [],
 }: SessionTimerProps) {
   const router = useRouter();
   const [, startTransition] = useTransition();
   const [phase, setPhase] = useState<"idle" | "start-check" | "end-check">(
     "idle",
   );
-  /** Parents always run tutorial sessions (×3 EXP, no environment check). */
-  const tutorial = !isChild;
+  /** Mentors run tutorial sessions (×3 EXP, no environment check). Solo is not tutorial. */
+  const tutorial = !isChild && !isSolo;
+  /** Solo and mentor tutorials skip GPS / environment sheet. */
+  const skipEnvCheck = tutorial || isSolo;
   const [error, setError] = useState<string | null>(null);
   const [swipeKey, setSwipeKey] = useState(0);
   /** Finished session awaiting claim swipe (shown in the bottom sheet). */
@@ -49,6 +57,8 @@ export function SessionTimer({
   const [claimPending, setClaimPending] = useState(false);
   /** Session sheet collapsed to slim bar (active sessions only). */
   const [sheetCollapsed, setSheetCollapsed] = useState(false);
+  const [sessionNote, setSessionNote] = useState("");
+  const noteListId = "solo-session-note-suggestions";
 
   const checkOpen = phase === "start-check" || phase === "end-check";
   const [dragDelta, setDragDelta] = useState(0);
@@ -72,8 +82,8 @@ export function SessionTimer({
   );
 
   const requireEvidence = active
-    ? Boolean(active && !active.isTutorial)
-    : isChild || !tutorial;
+    ? Boolean(active && !active.isTutorial && !isSolo)
+    : !skipEnvCheck;
 
   useEffect(() => {
     checkOpenRef.current = checkOpen;
@@ -168,6 +178,7 @@ export function SessionTimer({
   function claimCompleted() {
     setCompleted(null);
     setClaimPending(false);
+    setSessionNote("");
     setSwipeKey((k) => k + 1);
     setError(null);
     for (const id of subjectIds) void notifyFamilySync(id, "dashboard");
@@ -176,11 +187,37 @@ export function SessionTimer({
     });
   }
 
+  async function claimWithOptionalNote() {
+    if (!completed) {
+      claimCompleted();
+      return;
+    }
+    const trimmed = sessionNote.trim().slice(0, 32);
+    if (isSolo && trimmed) {
+      try {
+        const res = await fetch(`/api/session/${completed.id}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ session_note: trimmed }),
+        });
+        if (!res.ok) {
+          const data = (await res.json()) as { error?: string };
+          setError(data.error || "Could not save note");
+          throw new Error(data.error || "Could not save note");
+        }
+      } catch (e) {
+        if (e instanceof Error) setError(e.message);
+        throw e;
+      }
+    }
+    claimCompleted();
+  }
+
   async function onSwipeComplete() {
     setError(null);
     if (!active) {
-      // Parent: start tutorial session immediately (no env check).
-      if (tutorial) {
+      // Mentor tutorial or solo: start immediately (no env check).
+      if (skipEnvCheck) {
         try {
           await startSession({});
           setSwipeKey((k) => k + 1);
@@ -206,7 +243,7 @@ export function SessionTimer({
       return;
     }
 
-    // Tutorial / no evidence: end without opening env check.
+    // Tutorial / solo / no evidence: end without opening env check.
     if (!requireEvidence) {
       try {
         await endSession({});
@@ -509,11 +546,41 @@ export function SessionTimer({
         </div>
 
         {completed ? (
-          <SwipeToEnter
-            key={swipeKey}
-            label="Swipe to Claim"
-            onComplete={claimCompleted}
-          />
+          <>
+            {isSolo ? (
+              <div className="mb-3">
+                <label
+                  htmlFor="solo-session-note"
+                  className="mb-1.5 block text-center text-[11px] font-semibold uppercase tracking-[1.2px] text-[#8a7a68]"
+                >
+                  Optional note
+                </label>
+                <input
+                  id="solo-session-note"
+                  list={
+                    recentSessionNotes.length > 0 ? noteListId : undefined
+                  }
+                  value={sessionNote}
+                  maxLength={32}
+                  onChange={(e) => setSessionNote(e.target.value.slice(0, 32))}
+                  placeholder="What did you work on?"
+                  className="h-11 w-full rounded-2xl border border-[rgba(200,146,42,0.2)] bg-surface px-4 text-center text-sm text-ink outline-none placeholder:text-[rgba(138,122,104,0.45)] focus:border-gold/50"
+                />
+                {recentSessionNotes.length > 0 ? (
+                  <datalist id={noteListId}>
+                    {recentSessionNotes.map((note) => (
+                      <option key={note} value={note} />
+                    ))}
+                  </datalist>
+                ) : null}
+              </div>
+            ) : null}
+            <SwipeToEnter
+              key={swipeKey}
+              label="Swipe to Claim"
+              onComplete={claimWithOptionalNote}
+            />
+          </>
         ) : (
           <p className="py-4 text-center text-sm text-[#8a7a68]">Wrapping up…</p>
         )}
@@ -525,19 +592,19 @@ export function SessionTimer({
   if (!active) {
     return (
       <div className={sheetShellClass}>
-        {tutorial ? null : renderHandle()}
+        {skipEnvCheck ? null : renderHandle()}
         <div className="relative mb-2 h-5">
           <p
             className="absolute inset-x-0 text-xs font-semibold uppercase tracking-[1.68px] text-[#8a7a68] transition-opacity duration-300"
             style={{
-              opacity: !tutorial && checkOpacity > 0.5 ? 0 : 1,
+              opacity: !skipEnvCheck && checkOpacity > 0.5 ? 0 : 1,
             }}
           >
             {tutorial
               ? "Kickstart Tutorial Session"
               : "Kickstart your session"}
           </p>
-          {!tutorial ? (
+          {!skipEnvCheck ? (
             <div
               className="absolute inset-x-0 flex items-center gap-2 transition-opacity duration-300"
               style={{ opacity: checkOpacity > 0.5 ? 1 : 0 }}
@@ -551,7 +618,7 @@ export function SessionTimer({
             </div>
           ) : null}
         </div>
-        {tutorial ? null : renderCheckPanel()}
+        {skipEnvCheck ? null : renderCheckPanel()}
         <SwipeToEnter
           key={swipeKey}
           label="Swipe to Start"

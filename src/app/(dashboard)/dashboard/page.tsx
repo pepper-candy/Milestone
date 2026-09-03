@@ -99,17 +99,23 @@ export default async function DashboardPage() {
         ? [user.id]
         : [];
 
+  const sessionsSelectFull =
+    "id, ended_at, exp_earned, is_tutorial, duration_seconds, conductor_nickname, location_consistent, session_note";
+  const sessionsSelectFallback =
+    "id, ended_at, exp_earned, is_tutorial, duration_seconds, conductor_nickname, location_consistent";
+
   const sessionsQuery =
     subjectIds.length > 0
       ? supabase
           .from("sessions")
-          .select(
-            "id, ended_at, exp_earned, is_tutorial, duration_seconds, conductor_nickname, location_consistent",
-          )
+          .select(sessionsSelectFull)
           .in("user_id", subjectIds)
           .not("ended_at", "is", null)
           .order("ended_at", { ascending: false })
-      : Promise.resolve({ data: [] as SessionLogItem[], error: null });
+      : Promise.resolve({
+          data: [] as Record<string, unknown>[],
+          error: null as { message: string } | null,
+        });
 
   /** Same subject as API: primary child (or child self). */
   const sessionSubjectId = subjectIds[0] ?? null;
@@ -130,7 +136,7 @@ export default async function DashboardPage() {
     { data: userTasks },
     { data: menteeMilestoneRows, error: milestonesError },
     { data: openSession },
-    { data: endedSessions },
+    sessionsResult,
     subjectProfile,
   ] = await Promise.all([
     supabase.from("tasks").select("*").order("seq"),
@@ -148,6 +154,22 @@ export default async function DashboardPage() {
       ? loadSubjectProfile(sessionSubjectId)
       : Promise.resolve(null),
   ]);
+
+  // Older DBs may lack session_note until migrate_solo_challenge.sql is run.
+  let endedSessions = sessionsResult.data as Record<string, unknown>[] | null;
+  if (
+    sessionsResult.error &&
+    /session_note|column/i.test(sessionsResult.error.message) &&
+    subjectIds.length > 0
+  ) {
+    const fallback = await supabase
+      .from("sessions")
+      .select(sessionsSelectFallback)
+      .in("user_id", subjectIds)
+      .not("ended_at", "is", null)
+      .order("ended_at", { ascending: false });
+    endedSessions = fallback.data as Record<string, unknown>[] | null;
+  }
 
   const milestones = menteeRowsToMilestones(menteeMilestoneRows ?? []);
 
@@ -170,6 +192,7 @@ export default async function DashboardPage() {
     conductor_nickname: (s.conductor_nickname as string | null) ?? null,
     location_consistent:
       s.location_consistent == null ? null : Boolean(s.location_consistent),
+    session_note: (s.session_note as string | null | undefined) ?? null,
   }));
 
   const sessionExp = sessionLogs.reduce((sum, s) => sum + s.exp_earned, 0);

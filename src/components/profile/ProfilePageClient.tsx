@@ -10,6 +10,13 @@ import {
   getCachedProfile,
   setCachedProfile,
 } from "@/lib/profile-client-cache";
+import { isSoloProfile } from "@/lib/roles";
+import {
+  clampSessionExpPerHour,
+  MAX_SESSION_EXP_PER_HOUR,
+  MIN_SESSION_EXP_PER_HOUR,
+  NORMAL_EXP_PER_HOUR,
+} from "@/lib/scoring";
 import { invalidateSoftDashboard, markSoftDashboardStale } from "@/lib/soft-nav";
 import type { ProfileApiResponse } from "@/types";
 import { useRouter } from "next/navigation";
@@ -26,11 +33,27 @@ export function ProfilePageClient() {
   const [removingCode, setRemovingCode] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [goingBack, setGoingBack] = useState(false);
+  const [expRateDraft, setExpRateDraft] = useState(
+    String(
+      clampSessionExpPerHour(
+        Number(cached?.profile.session_exp_per_hour ?? NORMAL_EXP_PER_HOUR),
+      ),
+    ),
+  );
+  const [savingRate, setSavingRate] = useState(false);
+  const [copiedCode, setCopiedCode] = useState(false);
 
   const applyProfile = useCallback((json: ProfileApiResponse) => {
     setCachedProfile(json);
     setData(json);
     setNickname(json.profile.nickname ?? "");
+    setExpRateDraft(
+      String(
+        clampSessionExpPerHour(
+          Number(json.profile.session_exp_per_hour ?? NORMAL_EXP_PER_HOUR),
+        ),
+      ),
+    );
   }, []);
 
   const loadProfile = useCallback(
@@ -90,6 +113,31 @@ export function ProfilePageClient() {
       return false;
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function saveExpRate() {
+    if (!data || !isSoloProfile(data.profile)) return;
+    const next = clampSessionExpPerHour(Number(expRateDraft));
+    setSavingRate(true);
+    setError(null);
+    try {
+      const res = await fetch("/api/profile", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ session_exp_per_hour: next }),
+      });
+      const json = (await res.json()) as ProfileApiResponse & { error?: string };
+      if (!res.ok) {
+        throw new Error(json.error || "Could not save EXP rate");
+      }
+      applyProfile(json);
+      markSoftDashboardStale();
+      router.refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not save EXP rate");
+    } finally {
+      setSavingRate(false);
     }
   }
 
@@ -155,6 +203,18 @@ export function ProfilePageClient() {
     }
   }
 
+  async function copyPasscode() {
+    const code = data?.profile.invitation_code?.trim().toUpperCase() ?? "";
+    if (!code) return;
+    try {
+      await navigator.clipboard.writeText(code);
+      setCopiedCode(true);
+      window.setTimeout(() => setCopiedCode(false), 2000);
+    } catch {
+      setError("Could not copy passcode");
+    }
+  }
+
   if (loading) {
     return (
       <div className="flex flex-1 items-center justify-center px-4 py-16">
@@ -179,6 +239,7 @@ export function ProfilePageClient() {
   }
 
   const isParent = !data.profile.is_child;
+  const isSolo = isSoloProfile(data.profile);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -213,7 +274,9 @@ export function ProfilePageClient() {
           <div className="min-w-0 flex-1">
             <h1 className="text-lg font-semibold text-ink">Profile</h1>
             <p className="text-xs text-[rgba(28,22,16,0.55)]">
-              Manage your account and links
+              {isSolo
+                ? "Manage your Solo Challenge"
+                : "Manage your account and links"}
             </p>
           </div>
           <span className="shrink-0 rounded-full border border-[rgba(200,146,42,0.25)] bg-[rgba(252,221,166,0.35)] px-3 py-1 text-[10px] font-semibold uppercase tracking-[1.2px] text-gold">
@@ -236,6 +299,64 @@ export function ProfilePageClient() {
           onNicknameChange={setNickname}
           onSave={(avatarUrl) => saveProfile(avatarUrl)}
         />
+
+        {isSolo ? (
+          <>
+            <section className="flex flex-col gap-1.5">
+              <h2 className="text-sm font-semibold uppercase tracking-[1.2px] text-[rgba(28,22,16,0.55)]">
+                Your passcode
+              </h2>
+              <div className="rounded-2xl bg-surface px-4 py-4">
+                <p className="text-center text-xl font-semibold tracking-[4px] text-ink">
+                  {data.profile.invitation_code}
+                </p>
+                <p className="mt-1 text-center text-xs text-[rgba(28,22,16,0.55)]">
+                  Keep this safe — it is your only sign-in code.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => void copyPasscode()}
+                  className="mt-3 w-full rounded-full border border-[rgba(200,146,42,0.35)] bg-[rgba(252,221,166,0.22)] px-4 py-2.5 text-sm font-semibold text-gold transition hover:bg-[rgba(252,221,166,0.35)]"
+                >
+                  {copiedCode ? "Copied!" : "Copy passcode"}
+                </button>
+              </div>
+            </section>
+
+            <section className="flex flex-col gap-1.5">
+              <h2 className="text-sm font-semibold uppercase tracking-[1.2px] text-[rgba(28,22,16,0.55)]">
+                Session EXP rate
+              </h2>
+              <div className="rounded-2xl bg-surface px-4 py-4">
+                <p className="mb-3 text-center text-xs text-[rgba(28,22,16,0.55)]">
+                  EXP earned per hour of study ({MIN_SESSION_EXP_PER_HOUR}–
+                  {MAX_SESSION_EXP_PER_HOUR}, one decimal). Default{" "}
+                  {NORMAL_EXP_PER_HOUR}.
+                </p>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="number"
+                    inputMode="decimal"
+                    min={MIN_SESSION_EXP_PER_HOUR}
+                    max={MAX_SESSION_EXP_PER_HOUR}
+                    step={0.1}
+                    value={expRateDraft}
+                    onChange={(e) => setExpRateDraft(e.target.value)}
+                    className="h-11 min-w-0 flex-1 rounded-2xl border border-[rgba(200,146,42,0.2)] bg-[rgba(255,250,242,0.9)] px-4 text-center text-base font-semibold text-ink outline-none focus:border-gold/50"
+                  />
+                  <button
+                    type="button"
+                    disabled={savingRate}
+                    onClick={() => void saveExpRate()}
+                    className="h-11 shrink-0 rounded-2xl bg-gold px-4 text-sm font-semibold text-white transition enabled:active:brightness-95 disabled:opacity-60"
+                  >
+                    {savingRate ? "Saving…" : "Save"}
+                  </button>
+                </div>
+              </div>
+            </section>
+          </>
+        ) : null}
 
         {isParent ? (
           <section className="flex flex-col gap-1.5">
@@ -284,43 +405,45 @@ export function ProfilePageClient() {
           </section>
         ) : null}
 
-        <section className="flex flex-col gap-1.5">
-          <h2 className="text-sm font-semibold uppercase tracking-[1.2px] text-[rgba(28,22,16,0.55)]">
-            Linked mentors ({data.linkedMentors.length})
-          </h2>
-          {data.linkedMentors.length === 0 ? (
-            <p className="rounded-2xl bg-surface px-4 py-4 text-sm text-[rgba(28,22,16,0.55)]">
-              {isParent
-                ? "Invite a co-mentor below."
-                : "No linked mentors yet."}
-            </p>
-          ) : (
-            <ul className="space-y-3">
-              {data.linkedMentors.map((account) => {
-                const unused = isParent && !hasNickname(account.nickname);
-                return (
-                  <li key={account.id}>
-                    <LinkedAccountCard
-                      account={account}
-                      label="Mentor"
-                      removable={unused}
-                      removing={removingCode === account.invitation_code}
-                      onRemove={
-                        unused
-                          ? () =>
-                              void removeUnusedInvite(
-                                account.invitation_code,
-                                "mentor",
-                              )
-                          : undefined
-                      }
-                    />
-                  </li>
-                );
-              })}
-            </ul>
-          )}
-        </section>
+        {!isSolo ? (
+          <section className="flex flex-col gap-1.5">
+            <h2 className="text-sm font-semibold uppercase tracking-[1.2px] text-[rgba(28,22,16,0.55)]">
+              Linked mentors ({data.linkedMentors.length})
+            </h2>
+            {data.linkedMentors.length === 0 ? (
+              <p className="rounded-2xl bg-surface px-4 py-4 text-sm text-[rgba(28,22,16,0.55)]">
+                {isParent
+                  ? "Invite a co-mentor below."
+                  : "No linked mentors yet."}
+              </p>
+            ) : (
+              <ul className="space-y-3">
+                {data.linkedMentors.map((account) => {
+                  const unused = isParent && !hasNickname(account.nickname);
+                  return (
+                    <li key={account.id}>
+                      <LinkedAccountCard
+                        account={account}
+                        label="Mentor"
+                        removable={unused}
+                        removing={removingCode === account.invitation_code}
+                        onRemove={
+                          unused
+                            ? () =>
+                                void removeUnusedInvite(
+                                  account.invitation_code,
+                                  "mentor",
+                                )
+                            : undefined
+                        }
+                      />
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </section>
+        ) : null}
 
         {isParent ? (
           <LinkedInviteRow onInviteCreated={() => void loadProfile()} />

@@ -7,6 +7,11 @@ import {
 } from "@/lib/import-sample-template";
 import { seedSystemPrizePathIfEmpty } from "@/lib/prize-path";
 import {
+  canAuthorWork,
+  isPairedMentee,
+  isSoloProfile,
+} from "@/lib/roles";
+import {
   ensureTasksForViewer,
   fetchViewerUserTasks,
   resolveLinkedChildIds,
@@ -307,6 +312,18 @@ export async function POST(request: Request) {
     .maybeSingle();
 
   const isChild = profile?.is_child ?? true;
+  const isSolo = isSoloProfile({
+    is_child: isChild,
+    is_solo: profile?.is_solo,
+  });
+  const author = canAuthorWork({
+    is_child: isChild,
+    is_solo: profile?.is_solo,
+  });
+  const pairedMentee = isPairedMentee({
+    is_child: isChild,
+    is_solo: profile?.is_solo,
+  });
   const nickname = (profile?.nickname as string | null) ?? null;
 
   if (body.action === "complete") {
@@ -334,15 +351,24 @@ export async function POST(request: Request) {
       );
     }
 
+    // Solo: one press completes and claims rewards. Paired mentee: pending PASS.
+    const nextStatus = isSolo ? "claimed" : "pending";
+
     const { data, error } = await supabase
       .from("user_tasks")
       .upsert(
         {
           user_id: user.id,
           task_id: body.task_id,
-          status: "pending",
+          status: nextStatus,
           completed_at: new Date().toISOString(),
           proof_data: body.proof_data ?? null,
+          ...(isSolo
+            ? {
+                marked_by_user_id: user.id,
+                marked_by_nickname: nickname,
+              }
+            : {}),
         },
         { onConflict: "user_id,task_id" },
       )
@@ -406,6 +432,12 @@ export async function POST(request: Request) {
   }
 
   if (body.action === "claim") {
+    if (isSolo) {
+      return NextResponse.json(
+        { error: "Solo tasks are claimed when you mark them complete" },
+        { status: 400 },
+      );
+    }
     if (!body.user_task_id) {
       return NextResponse.json({ error: "user_task_id required" }, { status: 400 });
     }
@@ -427,9 +459,9 @@ export async function POST(request: Request) {
   }
 
   if (body.action === "dismiss") {
-    if (!isChild) {
+    if (!pairedMentee) {
       return NextResponse.json(
-        { error: "Only children can dismiss pending or requested tasks" },
+        { error: "Only mentees can dismiss pending or requested tasks" },
         { status: 403 },
       );
     }
@@ -541,9 +573,9 @@ export async function POST(request: Request) {
   }
 
   if (body.action === "undo") {
-    if (isChild) {
+    if (!author) {
       return NextResponse.json(
-        { error: "Only parents can undo finished tasks" },
+        { error: "Only mentors or solo can undo finished tasks" },
         { status: 403 },
       );
     }
@@ -551,10 +583,9 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "user_task_id required" }, { status: 400 });
     }
 
-    const linkedChildIds = await resolveLinkedChildIds(
-      supabase,
-      profile?.linked_children,
-    );
+    const linkedChildIds = isSolo
+      ? [user.id]
+      : await resolveLinkedChildIds(supabase, profile?.linked_children);
 
     const { data: existing, error: existingError } = await supabase
       .from("user_tasks")
@@ -571,7 +602,11 @@ export async function POST(request: Request) {
 
     if (!linkedChildIds.includes(existing.user_id as string)) {
       return NextResponse.json(
-        { error: "Task does not belong to a linked child" },
+        {
+          error: isSolo
+            ? "Task does not belong to you"
+            : "Task does not belong to a linked child",
+        },
         { status: 403 },
       );
     }
@@ -606,16 +641,16 @@ export async function POST(request: Request) {
     body.action === "remove" ||
     body.action === "import_template"
   ) {
-    if (isChild) {
+    if (!author) {
       return NextResponse.json(
-        { error: "Only parents can manage tasks" },
+        { error: "Only mentors or solo can manage tasks" },
         { status: 403 },
       );
     }
   }
 
   if (body.action === "import_template") {
-    const childUserId = body.child_user_id;
+    const childUserId = isSolo ? user.id : body.child_user_id;
     if (!childUserId) {
       return NextResponse.json(
         { error: "child_user_id required" },
@@ -623,13 +658,20 @@ export async function POST(request: Request) {
       );
     }
 
-    const linkedChildIds = await resolveLinkedChildIds(
-      supabase,
-      profile?.linked_children,
-    );
-    if (!linkedChildIds.includes(childUserId)) {
+    if (!isSolo) {
+      const linkedChildIds = await resolveLinkedChildIds(
+        supabase,
+        profile?.linked_children,
+      );
+      if (!linkedChildIds.includes(childUserId)) {
+        return NextResponse.json(
+          { error: "Task does not belong to a linked child" },
+          { status: 403 },
+        );
+      }
+    } else if (childUserId !== user.id) {
       return NextResponse.json(
-        { error: "Task does not belong to a linked child" },
+        { error: "Solo can only import tasks for yourself" },
         { status: 403 },
       );
     }
@@ -747,9 +789,12 @@ export async function POST(request: Request) {
 
   if (body.action === "create" && body.task) {
     let childUserId = body.child_user_id;
-    const assignStatus = isChild ? "requested" : "available";
+    // Solo and mentors assign available; paired mentees request Accept.
+    const assignStatus = pairedMentee ? "requested" : "available";
 
-    if (isChild) {
+    if (isSolo) {
+      childUserId = user.id;
+    } else if (isChild) {
       childUserId = user.id;
     } else {
       if (!childUserId) {
@@ -787,9 +832,9 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: catalogError.message }, { status: 500 });
     }
 
-    // Only mentors seed shared catalog from create; mentee requests stay personal.
+    // Mentors and solo may seed shared catalog; paired mentee requests stay personal.
     let seedCatalog = false;
-    if (!isChild) {
+    if (author && !pairedMentee) {
       seedCatalog =
         patch.seed_catalog === undefined ? !catalogTemplate : patch.seed_catalog;
     }
@@ -907,10 +952,9 @@ export async function POST(request: Request) {
   }
 
   if (body.action === "remove") {
-    const linkedChildIds = await resolveLinkedChildIds(
-      supabase,
-      profile?.linked_children,
-    );
+    const linkedChildIds = isSolo
+      ? [user.id]
+      : await resolveLinkedChildIds(supabase, profile?.linked_children);
 
     let existing: {
       id: string;
@@ -944,7 +988,11 @@ export async function POST(request: Request) {
       // Prefer a linked child's assignment for this catalog task.
       if (linkedChildIds.length === 0) {
         return NextResponse.json(
-          { error: "No linked mentee to remove task for" },
+          {
+            error: isSolo
+              ? "No task assignment to remove"
+              : "No linked mentee to remove task for",
+          },
           { status: 400 },
         );
       }
@@ -972,7 +1020,11 @@ export async function POST(request: Request) {
 
     if (!linkedChildIds.includes(existing.user_id)) {
       return NextResponse.json(
-        { error: "Task does not belong to a linked child" },
+        {
+          error: isSolo
+            ? "Task does not belong to you"
+            : "Task does not belong to a linked child",
+        },
         { status: 403 },
       );
     }

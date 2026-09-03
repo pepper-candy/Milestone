@@ -25,6 +25,8 @@ export default function RememberCodesPage() {
   const router = useRouter();
   const [parentCode, setParentCode] = useState("");
   const [childCode, setChildCode] = useState("");
+  const [soloCode, setSoloCode] = useState("");
+  const [isSolo, setIsSolo] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [copied, setCopied] = useState(false);
@@ -42,17 +44,32 @@ export default function RememberCodesPage() {
 
       const { data: profile } = await supabase
         .from("profiles")
-        .select("nickname, is_child, invitation_code, linked_children")
+        .select("nickname, is_child, is_solo, invitation_code, linked_children")
         .eq("id", user.id)
         .maybeSingle();
 
-      if (!profile || profile.is_child) {
+      if (!profile) {
+        router.replace("/dashboard");
+        return;
+      }
+
+      const solo =
+        Boolean(profile.is_solo) && Boolean(profile.is_child);
+
+      if (profile.is_child && !solo) {
         router.replace("/dashboard");
         return;
       }
 
       if (!profile.nickname?.trim()) {
         router.replace("/setup");
+        return;
+      }
+
+      if (solo) {
+        setIsSolo(true);
+        setSoloCode((profile.invitation_code as string) ?? "");
+        setLoading(false);
         return;
       }
 
@@ -91,21 +108,54 @@ export default function RememberCodesPage() {
     }
   }
 
+  async function copySoloPasscode() {
+    const normalized = soloCode.trim().toUpperCase();
+    try {
+      await navigator.clipboard.writeText(normalized);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 2000);
+    } catch {
+      setError("Could not copy. Please write your passcode down.");
+    }
+  }
+
+  const continueReady = isSolo
+    ? Boolean(soloCode) && !loading && !error
+    : Boolean(childCode) && !loading && !error;
+
   return (
     <main className="relative flex min-h-dvh items-center justify-center overflow-hidden bg-warm-bg px-4 py-10">
       <CozyBackground />
       <div className="animate-slide-in-up relative z-10 w-full max-w-[440px] rounded-3xl bg-[rgba(253,246,236,0.7)] px-8 py-12 text-center shadow-[0px_8px_48px_0px_rgba(200,146,42,0.08)]">
-        <h1 className="text-2xl font-semibold text-ink">Save your codes</h1>
+        <h1 className="text-2xl font-semibold text-ink">
+          {isSolo ? "Save your passcode" : "Save your codes"}
+        </h1>
         <p className="mt-2 text-sm text-[rgba(28,22,16,0.65)]">
-          Screenshot or write these down.
+          Screenshot or write {isSolo ? "this" : "these"} down.
           <br />
-          You will need them to sign in.
+          You will need {isSolo ? "it" : "them"} to sign in.
         </p>
 
         {loading ? (
-          <p className="mt-8 text-sm text-text-muted">Preparing your mentee…</p>
+          <p className="mt-8 text-sm text-text-muted">
+            {isSolo ? "Loading your passcode…" : "Preparing your mentee…"}
+          </p>
         ) : error ? (
           <p className="mt-8 text-sm text-red-600">{error}</p>
+        ) : isSolo ? (
+          <ul className="mt-8 space-y-3 text-left">
+            <li className="rounded-2xl bg-surface px-4 py-3">
+              <p className="text-xs font-semibold uppercase tracking-[1.4px] text-gold">
+                Your Solo passcode
+              </p>
+              <p className="mt-1 text-xl font-semibold tracking-[4px] text-ink">
+                {soloCode}
+              </p>
+              <p className="mt-1 text-xs text-text-muted">
+                This is your only sign-in code — keep it safe.
+              </p>
+            </li>
+          </ul>
         ) : (
           <ul className="mt-8 space-y-3 text-left">
             <li className="rounded-2xl bg-surface px-4 py-3">
@@ -132,19 +182,25 @@ export default function RememberCodesPage() {
 
         <button
           type="button"
-          disabled={loading || Boolean(error) || !childCode}
-          onClick={() => void copyMenteeInvitation()}
+          disabled={!continueReady}
+          onClick={() =>
+            void (isSolo ? copySoloPasscode() : copyMenteeInvitation())
+          }
           className="mt-6 flex w-full items-center justify-center gap-2 rounded-full border border-[rgba(200,146,42,0.35)] bg-surface px-6 py-3.5 text-gold transition hover:bg-[rgba(252,221,166,0.28)] disabled:opacity-50"
         >
           <CopyIcon />
           <span className="text-sm font-semibold">
-            {copied ? "Copied!" : "Copy Mentee Invitation"}
+            {copied
+              ? "Copied!"
+              : isSolo
+                ? "Copy Passcode"
+                : "Copy Mentee Invitation"}
           </span>
         </button>
 
         <button
           type="button"
-          disabled={loading || Boolean(error) || !childCode}
+          disabled={!continueReady}
           onClick={() => {
             router.replace("/dashboard");
             router.refresh();

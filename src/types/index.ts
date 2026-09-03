@@ -21,6 +21,8 @@ export interface Profile {
   nickname: string | null;
   avatar_url: string | null;
   is_child: boolean;
+  /** Solo Challenge: child + self-authoring; no family links. */
+  is_solo?: boolean;
   linked_parents: string[];
   linked_children: string[];
   selected_child_code?: string | null;
@@ -30,6 +32,8 @@ export interface Profile {
   prize_path_default?: unknown;
   /** HKT calendar date (YYYY-MM-DD) for Day 1; null → use created_at. */
   journey_start_date?: string | null;
+  /** EXP per hour for study sessions (solo-editable; default 0.5). */
+  session_exp_per_hour?: number;
   created_at: string;
 }
 
@@ -44,7 +48,7 @@ export interface LinkedAccount {
 
 export interface ProfileApiResponse {
   profile: Profile;
-  roleLabel: "Mentor" | "Mentee";
+  roleLabel: "Mentor" | "Mentee" | "Solo";
   selectedChildCode: string | null;
   linkedMentees: LinkedAccount[];
   linkedMentors: LinkedAccount[];
@@ -84,6 +88,8 @@ export interface SessionLogItem {
   duration_seconds: number | null;
   conductor_nickname: string | null;
   location_consistent: boolean | null;
+  /** Solo optional note (shown without "Signed by" prefix). */
+  session_note?: string | null;
 }
 
 export interface UserTask {
@@ -122,6 +128,8 @@ export interface Session {
   location_consistent: boolean | null;
   conducted_by_user_id?: string | null;
   conductor_nickname?: string | null;
+  /** Optional short note after session claim (solo). */
+  session_note?: string | null;
 }
 
 export interface Milestone {

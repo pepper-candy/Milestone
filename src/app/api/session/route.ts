@@ -2,9 +2,12 @@ import { NextResponse } from "next/server";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { createClient } from "@/lib/supabase/server";
 import { parseUtcMs, toUtcIso } from "@/lib/datetime";
+import { isSoloProfile } from "@/lib/roles";
 import {
   LOCATION_CONSISTENCY_METERS,
+  NORMAL_EXP_PER_HOUR,
   calculateSessionExp,
+  clampSessionExpPerHour,
   distanceMeters,
 } from "@/lib/scoring";
 import { resolvePrimaryChildId } from "@/lib/user-tasks";
@@ -70,7 +73,9 @@ async function fetchOpenSessionForSubject(
 async function loadViewerProfile(supabase: SupabaseClient, userId: string) {
   return supabase
     .from("profiles")
-    .select("is_child, nickname, linked_children, selected_child_code")
+    .select(
+      "is_child, is_solo, nickname, linked_children, selected_child_code, session_exp_per_hour",
+    )
     .eq("id", userId)
     .maybeSingle();
 }
@@ -195,7 +200,11 @@ export async function POST(request: Request) {
     }
 
     const isChild = profile?.is_child ?? true;
-    const isTutorial = Boolean(body.is_tutorial) && !isChild;
+    const isSolo = isSoloProfile({
+      is_child: isChild,
+      is_solo: profile?.is_solo,
+    });
+    const isTutorial = Boolean(body.is_tutorial) && !isChild && !isSolo;
     const nickname = (profile?.nickname as string | null) ?? null;
 
     const subjectId = await resolveSessionSubjectId(
@@ -205,7 +214,7 @@ export async function POST(request: Request) {
     );
 
     console.log(
-      `👤 User ${user.id}, isChild: ${isChild}, isTutorial: ${isTutorial}, subject: ${subjectId}`,
+      `👤 User ${user.id}, isChild: ${isChild}, isSolo: ${isSolo}, isTutorial: ${isTutorial}, subject: ${subjectId}`,
     );
 
     // ----------------------------------------------------------
@@ -331,7 +340,27 @@ export async function POST(request: Request) {
         0,
         Math.floor((endedAt.getTime() - parseUtcMs(open.started_at)) / 1000),
       );
-      const expEarned = calculateSessionExp(durationSeconds, isTutorialSession);
+
+      // Rate from the subject profile (solo self / mentee). Tutorials stay ×3.
+      let expPerHour = NORMAL_EXP_PER_HOUR;
+      if (!isTutorialSession && subjectId) {
+        const { data: subjectProfile } = await supabase
+          .from("profiles")
+          .select("session_exp_per_hour")
+          .eq("id", subjectId)
+          .maybeSingle();
+        if (subjectProfile?.session_exp_per_hour != null) {
+          expPerHour = clampSessionExpPerHour(
+            Number(subjectProfile.session_exp_per_hour),
+          );
+        }
+      }
+
+      const expEarned = calculateSessionExp(
+        durationSeconds,
+        isTutorialSession,
+        expPerHour,
+      );
 
       let locationConsistent: boolean | null = null;
       if (

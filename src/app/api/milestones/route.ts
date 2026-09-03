@@ -8,6 +8,7 @@ import {
   validatePrizePathStops,
   type PrizePathStopInput,
 } from "@/lib/prize-path";
+import { canAuthorWork, isSoloProfile } from "@/lib/roles";
 import {
   resolveLinkedChildIds,
   resolveSelectedChildId,
@@ -129,7 +130,7 @@ export async function GET(request: Request) {
   });
 }
 
-/** PUT — replace stops for one mentee (parents only). */
+/** PUT — replace stops for one mentee (parents) or self (solo). */
 export async function PUT(request: Request) {
   const supabase = await createClient();
   const {
@@ -141,16 +142,18 @@ export async function PUT(request: Request) {
 
   const { data: profile } = await supabase
     .from("profiles")
-    .select("is_child, linked_children, selected_child_code")
+    .select("is_child, is_solo, linked_children, selected_child_code")
     .eq("id", user.id)
     .maybeSingle();
 
   if (!profile) {
     return NextResponse.json({ error: "Profile not found" }, { status: 404 });
   }
-  if (profile.is_child) {
+
+  const solo = isSoloProfile(profile);
+  if (!canAuthorWork(profile)) {
     return NextResponse.json(
-      { error: "Only parents can edit prize paths" },
+      { error: "Only mentors or solo can edit prize paths" },
       { status: 403 },
     );
   }
@@ -160,20 +163,24 @@ export async function PUT(request: Request) {
     stops?: PrizePathStopInput[];
   };
 
-  const menteeUserId = body.user_id?.trim() || null;
-  if (!menteeUserId) {
+  let menteeUserId = body.user_id?.trim() || null;
+  if (solo) {
+    menteeUserId = user.id;
+  } else if (!menteeUserId) {
     return NextResponse.json({ error: "user_id required" }, { status: 400 });
   }
 
-  const linkedChildIds = await resolveLinkedChildIds(
-    supabase,
-    profile.linked_children,
-  );
-  if (!linkedChildIds.includes(menteeUserId)) {
-    return NextResponse.json(
-      { error: "Mentee is not linked to this mentor" },
-      { status: 403 },
+  if (!solo) {
+    const linkedChildIds = await resolveLinkedChildIds(
+      supabase,
+      profile.linked_children,
     );
+    if (!linkedChildIds.includes(menteeUserId)) {
+      return NextResponse.json(
+        { error: "Mentee is not linked to this mentor" },
+        { status: 403 },
+      );
+    }
   }
 
   const validated = validatePrizePathStops(body.stops ?? []);

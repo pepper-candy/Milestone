@@ -2,6 +2,10 @@ import { NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
 import { hasNickname } from "@/lib/auth";
+import { isSoloProfile, roleLabel } from "@/lib/roles";
+import {
+  clampSessionExpPerHour,
+} from "@/lib/scoring";
 import { resolveLinkedChildIds } from "@/lib/user-tasks";
 import type { LinkedAccount, Profile } from "@/types";
 
@@ -93,6 +97,7 @@ function buildProfileResponse(
   linkedMentors: LinkedAccount[],
 ) {
   const isChild = profile.is_child;
+  const solo = isSoloProfile(profile);
   const codes = isChild ? profile.linked_parents : profile.linked_children;
   let selectedChildCode = profile.selected_child_code ?? null;
 
@@ -102,10 +107,10 @@ function buildProfileResponse(
 
   return {
     profile,
-    roleLabel: isChild ? ("Mentee" as const) : ("Mentor" as const),
-    selectedChildCode,
-    linkedMentees,
-    linkedMentors,
+    roleLabel: roleLabel(profile),
+    selectedChildCode: solo ? null : selectedChildCode,
+    linkedMentees: solo ? [] : linkedMentees,
+    linkedMentors: solo ? [] : linkedMentors,
   };
 }
 
@@ -183,9 +188,11 @@ export async function PATCH(request: Request) {
     nickname?: string;
     avatar_url?: string | null;
     selected_child_code?: string | null;
-    /** YYYY-MM-DD — set Day 1 for a mentee (mentor only). */
+    /** YYYY-MM-DD — set Day 1 for a mentee (mentor) or self (solo). */
     journey_start_date?: string;
     journey_user_id?: string;
+    /** Solo: EXP per hour for study sessions (0–10, one decimal). */
+    session_exp_per_hour?: number;
   };
 
   const { data: existing, error: loadError } = await supabase
@@ -236,10 +243,23 @@ export async function PATCH(request: Request) {
     updates.selected_child_code = code;
   }
 
-  if (body.journey_start_date !== undefined) {
-    if (existing.is_child) {
+  if (body.session_exp_per_hour !== undefined) {
+    if (!isSoloProfile(existing as Profile)) {
       return NextResponse.json(
-        { error: "Only mentors can set journey start date" },
+        { error: "Only solo accounts can set session EXP rate" },
+        { status: 403 },
+      );
+    }
+    updates.session_exp_per_hour = clampSessionExpPerHour(
+      Number(body.session_exp_per_hour),
+    );
+  }
+
+  if (body.journey_start_date !== undefined) {
+    const solo = isSoloProfile(existing as Profile);
+    if (existing.is_child && !solo) {
+      return NextResponse.json(
+        { error: "Only mentors or solo can set journey start date" },
         { status: 403 },
       );
     }
@@ -252,7 +272,9 @@ export async function PATCH(request: Request) {
       );
     }
 
-    const targetId = body.journey_user_id?.trim() || null;
+    const targetId = solo
+      ? user.id
+      : body.journey_user_id?.trim() || null;
     if (!targetId) {
       return NextResponse.json(
         { error: "journey_user_id required" },
@@ -260,15 +282,17 @@ export async function PATCH(request: Request) {
       );
     }
 
-    const linkedIds = await resolveLinkedChildIds(
-      supabase,
-      existing.linked_children as string[] | null,
-    );
-    if (!linkedIds.includes(targetId)) {
-      return NextResponse.json(
-        { error: "Mentee is not linked to this mentor" },
-        { status: 403 },
+    if (!solo) {
+      const linkedIds = await resolveLinkedChildIds(
+        supabase,
+        existing.linked_children as string[] | null,
       );
+      if (!linkedIds.includes(targetId)) {
+        return NextResponse.json(
+          { error: "Mentee is not linked to this mentor" },
+          { status: 403 },
+        );
+      }
     }
 
     let admin;

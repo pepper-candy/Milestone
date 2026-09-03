@@ -15,8 +15,10 @@ type DraftStop = {
 type PrizePathEditorProps = {
   open: boolean;
   onClose: () => void;
-  /** Parent can edit; child is read-only. */
+  /** Parent or solo can edit; paired mentee is read-only. */
   canEdit: boolean;
+  /** Mentor-only: apply path to all mentees. Hidden for solo. */
+  showApplyAll?: boolean;
   menteeUserId: string | null;
   milestones: Milestone[];
   /** Current mentee gem balance — used for unlocked styling in read-only view. */
@@ -135,6 +137,7 @@ export function PrizePathEditor({
   open,
   onClose,
   canEdit,
+  showApplyAll = true,
   menteeUserId,
   milestones,
   currentGems = 0,
@@ -535,7 +538,7 @@ export function PrizePathEditor({
         {canEdit ? (
           <div className="mt-2 shrink-0">
             <div className="relative flex gap-2">
-              {confirmApply ? (
+              {showApplyAll && confirmApply ? (
                 <button
                   type="button"
                   disabled={busy != null}
@@ -583,18 +586,19 @@ export function PrizePathEditor({
                 {busy === "save" ? "Saving…" : "Apply"}
               </button>
 
-              <button
-                type="button"
-                aria-label={
-                  confirmApply
-                    ? "Hide apply to all mentees"
-                    : "Show apply to all mentees"
-                }
-                aria-expanded={confirmApply}
-                disabled={busy != null}
-                onClick={() => setConfirmApply((v) => !v)}
-                className="flex size-9 shrink-0 items-center justify-center rounded-2xl bg-gold text-white transition enabled:active:brightness-95 disabled:opacity-60"
-              >
+              {showApplyAll ? (
+                <button
+                  type="button"
+                  aria-label={
+                    confirmApply
+                      ? "Hide apply to all mentees"
+                      : "Show apply to all mentees"
+                  }
+                  aria-expanded={confirmApply}
+                  disabled={busy != null}
+                  onClick={() => setConfirmApply((v) => !v)}
+                  className="flex size-9 shrink-0 items-center justify-center rounded-2xl bg-gold text-white transition enabled:active:brightness-95 disabled:opacity-60"
+                >
                 <svg
                   width="14"
                   height="14"
@@ -612,6 +616,7 @@ export function PrizePathEditor({
                   />
                 </svg>
               </button>
+              ) : null}
             </div>
           </div>
         ) : null}

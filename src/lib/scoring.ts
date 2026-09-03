@@ -4,8 +4,22 @@ export const NORMAL_EXP_PER_HOUR = 0.5;
 /** Tutorial sessions are 3× normal (= 1.5 EXP/hour). */
 export const TUTORIAL_EXP_PER_HOUR = NORMAL_EXP_PER_HOUR * 3;
 
+/** Solo (and profile) session rate bounds — one decimal place. */
+export const MIN_SESSION_EXP_PER_HOUR = 0;
+export const MAX_SESSION_EXP_PER_HOUR = 10;
+
 /** Creator rule: 20 EXP converts to 1 gem when the user taps Convert. */
 export const EXP_PER_GEM = 20;
+
+/** Clamp hourly EXP rate to 0–10, one decimal. */
+export function clampSessionExpPerHour(rate: number): number {
+  if (!Number.isFinite(rate)) return NORMAL_EXP_PER_HOUR;
+  const clamped = Math.min(
+    MAX_SESSION_EXP_PER_HOUR,
+    Math.max(MIN_SESSION_EXP_PER_HOUR, rate),
+  );
+  return Math.round(clamped * 10) / 10;
+}
 
 export function contributionFromTask(gem: number, exp: number) {
   return gem * EXP_PER_GEM + exp;
@@ -35,13 +49,22 @@ export function totalEffectiveGems(totalExp: number, totalGems: number) {
   return totalExp / EXP_PER_GEM + totalGems;
 }
 
-/** Round EXP to nearest 0.1, then return one-decimal number. */
+/**
+ * Round EXP to nearest 0.1, then return one-decimal number.
+ * Tutorials always use ×3. Non-tutorials use `expPerHour` when provided
+ * (subject profile rate; may be 0), else the normal 0.5 default.
+ */
 export function calculateSessionExp(
   durationSeconds: number,
   isTutorial: boolean,
+  expPerHour?: number,
 ): number {
   const hours = durationSeconds / 3600;
-  const rate = isTutorial ? TUTORIAL_EXP_PER_HOUR : NORMAL_EXP_PER_HOUR;
+  const rate = isTutorial
+    ? TUTORIAL_EXP_PER_HOUR
+    : clampSessionExpPerHour(
+        expPerHour === undefined ? NORMAL_EXP_PER_HOUR : expPerHour,
+      );
   const raw = hours * rate;
   return Math.round(raw * 10) / 10;
 }

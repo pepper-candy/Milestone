@@ -8,6 +8,7 @@ import { BoltIcon, GemIcon, SpinnerIcon } from "@/components/ui/Icons";
 import { subscribeFamilySync, type FamilySyncPart } from "@/lib/family-sync";
 import { getRandomQuote } from "@/lib/daily-quote";
 import { prefetchProfile } from "@/lib/profile-client-cache";
+import { canAuthorWork, isSoloProfile } from "@/lib/roles";
 import { totalEffectiveGems } from "@/lib/scoring";
 import type {
   ActiveSessionState,
@@ -70,6 +71,8 @@ export function DashboardClient({
 }: Props) {
   const router = useRouter();
   const pathname = usePathname();
+  const isSolo = isSoloProfile(profile);
+  const canAuthor = canAuthorWork(profile);
   const [openingProfile, setOpeningProfile] = useState(false);
   const [journeyStartDate, setJourneyStartDate] = useState(initialJourneyStart);
   useEffect(() => {
@@ -79,6 +82,13 @@ export function DashboardClient({
   const [tasks, setTasks] = useState(initialTasks);
   const [userTasks, setUserTasks] = useState(initialUserTasks);
   const [logs, setLogs] = useState(sessionLogs);
+  const recentSessionNotes = Array.from(
+    new Set(
+      logs
+        .map((s) => s.session_note?.trim())
+        .filter((n): n is string => Boolean(n)),
+    ),
+  ).slice(0, 12);
   const [liveSessionExp, setLiveSessionExp] = useState(sessionExp);
   /** false = progress open; true = progress tucked away. Parents start collapsed. */
   const [progressCollapsed, setProgressCollapsed] = useState(!profile.is_child);
@@ -455,7 +465,7 @@ export function DashboardClient({
               onOpenEditor={() => setPrizeEditorOpen(true)}
               journeyStartDate={journeyStartDate}
               subjectCreatedAt={subjectCreatedAt}
-              canEditJourneyStart={!profile.is_child && Boolean(subjectIds[0])}
+              canEditJourneyStart={canAuthor && Boolean(subjectIds[0])}
               onJourneyStartChange={async (ymd) => {
                 const menteeId = subjectIds[0];
                 if (!menteeId) return;
@@ -575,6 +585,7 @@ export function DashboardClient({
           tasks={tasks}
           userTasks={userTasks}
           isChild={profile.is_child}
+          isSolo={isSolo}
           subjectUserId={subjectIds[0] ?? null}
           subjectNickname={subjectNickname}
           subjectInviteCode={subjectInviteCode}
@@ -585,15 +596,18 @@ export function DashboardClient({
 
       <SessionTimer
         isChild={profile.is_child}
+        isSolo={isSolo}
         active={active}
         onActiveChange={setActive}
         subjectIds={subjectIds}
+        recentSessionNotes={recentSessionNotes}
       />
 
       <PrizePathEditor
         open={prizeEditorOpen}
         onClose={() => setPrizeEditorOpen(false)}
-        canEdit={!profile.is_child}
+        canEdit={canAuthor}
+        showApplyAll={!isSolo && !profile.is_child}
         menteeUserId={subjectIds[0] ?? null}
         milestones={pathMilestones}
         currentGems={gems}

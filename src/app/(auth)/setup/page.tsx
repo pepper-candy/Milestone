@@ -18,6 +18,7 @@ export default function SetupPage() {
   const [loading, setLoading] = useState(false);
   const [welcome, setWelcome] = useState(false);
   const [isChild, setIsChild] = useState(true);
+  const [isSolo, setIsSolo] = useState(false);
 
   useEffect(() => {
     async function guard() {
@@ -31,7 +32,7 @@ export default function SetupPage() {
       }
       const { data: profile } = await supabase
         .from("profiles")
-        .select("nickname, is_child, linked_children")
+        .select("nickname, is_child, is_solo, linked_children")
         .eq("id", user.id)
         .maybeSingle();
 
@@ -40,9 +41,13 @@ export default function SetupPage() {
           profile?.is_child ??
           (user.user_metadata?.is_child as boolean | undefined) ??
           true;
+        const soloFlag =
+          Boolean(profile?.is_solo ?? user.user_metadata?.is_solo) && childFlag;
         const linked =
           (profile?.linked_children as string[] | undefined) ?? [];
-        if (!childFlag && linked.length === 0) {
+        if (soloFlag) {
+          router.replace("/dashboard");
+        } else if (!childFlag && linked.length === 0) {
           router.replace("/remember-codes");
         } else {
           router.replace("/dashboard");
@@ -54,7 +59,10 @@ export default function SetupPage() {
         profile?.is_child ??
         (user.user_metadata?.is_child as boolean | undefined) ??
         true;
+      const soloFlag =
+        Boolean(profile?.is_solo ?? user.user_metadata?.is_solo) && childFlag;
       setIsChild(childFlag);
+      setIsSolo(soloFlag);
     }
     void guard();
   }, [router]);
@@ -124,7 +132,11 @@ export default function SetupPage() {
       setWelcome(true);
       await new Promise((r) => setTimeout(r, 800));
 
-      if (!isChild) {
+      if (isSolo) {
+        // Solo: one passcode remember screen — never create a first child.
+        router.replace("/remember-codes");
+        router.refresh();
+      } else if (!isChild) {
         // Create first mentee (whether or not Copy is pressed later) then show codes.
         try {
           await fetch("/api/auth/first-child", { method: "POST" });
