@@ -41,7 +41,7 @@ function SessionExpRateSlider({
   const [pressing, setPressing] = useState(false);
   const min = MIN_SESSION_EXP_PER_HOUR;
   const max = MAX_SESSION_EXP_PER_HOUR;
-  const progress = max === min ? 0 : (value - min) / (max - min);
+  const progress = (value - min) / (max - min);
   const accent = "#c8922a";
   const accentDeep = "#ecc788";
   const trackBg = "rgba(200,146,42,0.22)";
