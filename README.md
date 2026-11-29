@@ -104,6 +104,6 @@ npm run dev
 
 ---
 
-## License
+© 2026 Pepper Candy. All rights reserved.
 
-MIT © 2026 Pepper Candy — see `[LICENSE](./LICENSE)`.
+Unauthorized copying, modification, distribution, or use of this software, via any medium, is strictly prohibited.
